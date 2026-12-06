@@ -288,8 +288,17 @@ def download_samples(ddpm: DDPM, model, train_cfg: TrainConfig, n_of_samples: in
 
 def analysis_sampling(ddpm: ConditionalDDPM, model, test_ds, train_cfg: TrainConfig, n_of_samples: int = 10):
     """Diagnostics of the conditional DDPM, written to loss_stats.pkl (read by plotting/sample_analysis.py):
-    the running loss during sampling with the true, a wrong and a zero context, and the loss when
-    sampling from intermediate t. test_ds is in model range [-1, 1] (not standardized)."""
+    the running loss during sampling with the true, a wrong and a zero context, and (with
+    TrainConfig.analysis_varying_t) the loss when sampling from intermediate t. test_ds is in
+    model range [-1, 1] (not standardized).
+
+    loss_stats.pkl = (varying_t, true, wrong, zero, dates), one entry per date; dates[i] is the
+    (target, wrong-context target) date pair. varying_t[i] is [] without analysis_varying_t.
+
+    Each chain of date i is seeded with sample_seed * 10_000 + i, so the true, wrong and zero
+    context chains of a date start from the same noise and draw the same per-step noise: their
+    difference is the context alone. The dates and wrong contexts come from sample_seed only, so
+    runs with the same seed are compared on the same dates, contexts and noise."""
     print("Sampling from the trained model ...")
     # Disable dropout for inference. Left in train mode the residual blocks inject
     # noise at every one of the T reverse steps, which wrecks the sample.
@@ -303,6 +312,7 @@ def analysis_sampling(ddpm: ConditionalDDPM, model, test_ds, train_cfg: TrainCon
     total_sampling_loss = []
     total_no_context_loss = []
     total_zero_context_loss = []
+    dates = []
 
     # Own RNG so the drawn dates depend only on the seed, not on earlier use of the global one.
     # Not draw_dates: the wrong-context draws are interleaved with the date draws.
@@ -323,20 +333,26 @@ def analysis_sampling(ddpm: ConditionalDDPM, model, test_ds, train_cfg: TrainCon
         zero_context = torch.zeros_like(wrong_context)
 
         target = to_data_range(target) #[0,1]: for the running sampling loss and for storage
+        dates.append((test_ds.get_dates(idx)[0], test_ds.get_dates(wrong_idx)[0]))
+        chain_seed = train_cfg.sample_seed * 10_000 + i
 
         #regular sampling
+        torch.manual_seed(chain_seed)
         sample, loss_during_sampling = ddpm.sample(context=context, month=int(month), model=model, target=target) #sample already back to [0,1] range in function
 
         #Sampling with wrong context. The residual is still added to the true day k, so the
         #loss only reflects how much the network relies on its conditioning, not the wrong baseline.
+        torch.manual_seed(chain_seed)
         sample, no_context_loss= ddpm.sample(context=wrong_context, month=int(month), model=model, target=target, base=context[:1])
 
+        torch.manual_seed(chain_seed)
         sample, zero_context_loss = ddpm.sample(context=zero_context, month=int(month), model=model, target=target, base=context[:1])
 
         varying_t_loss = []
         #Testing different parts of t-range ability to produce SIC fields
-        for t in torch.arange(100,ddpm.timesteps+100, 100):
+        for t in (torch.arange(100,ddpm.timesteps+100, 100) if train_cfg.analysis_varying_t else []):
             ddpm.timesteps = t
+            torch.manual_seed(chain_seed)
 
             sample = ddpm.sample(context=context, month=int(month), model=model) #sample already back to [0,1] range in function
 
@@ -352,5 +368,5 @@ def analysis_sampling(ddpm: ConditionalDDPM, model, test_ds, train_cfg: TrainCon
         total_zero_context_loss.append(zero_context_loss)
 
         #dump the samples after each iteration
-        pickle.dump((total_varying_loss, total_sampling_loss, total_no_context_loss, total_zero_context_loss), open(f"{outdir}/loss_stats.pkl", "wb"))
+        pickle.dump((total_varying_loss, total_sampling_loss, total_no_context_loss, total_zero_context_loss, dates), open(f"{outdir}/loss_stats.pkl", "wb"))
         print(f"wrote to: {outdir}/loss_stats.pkl")

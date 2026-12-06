@@ -110,6 +110,9 @@ class TrainConfig:
 
     #DDPM specific
     analysis_sampling: bool = False
+    # analysis_sampling only: also sample with only the first t = 100, 200, ..., T reverse steps
+    # (truncated_sampling_loss). ~5.5 extra chains per date, so off for context-only analyses.
+    analysis_varying_t: bool = True
     unfolded_loss: bool = True
     dose_loss: int = None#0.1  #p: chance of replacing x_t with noise
     # Input perturbation (Ning et al. 2023, DDPM-IP): x_t is built from noise + gamma * xi, xi ~ N(0, I),

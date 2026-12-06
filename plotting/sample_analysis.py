@@ -39,6 +39,7 @@ def load_loss_stats(path: str | Path):
 
     with open(path, "rb") as f:
         stats = pickle.load(f)
+    # stats[4], when present, holds the (target, wrong-context target) date per sample.
     varying, sampling, no_context = (np.asarray(x) for x in stats[:3])
     zero_context = np.asarray(stats[3]) if len(stats) > 3 else None
     return path.parent, varying, sampling, no_context, zero_context
@@ -95,7 +96,8 @@ def plot_context_sampling_loss(sampling, no_context, out_dir, zero_context=None)
 
 def make_all(path):
     out_dir, varying, sampling, no_context, zero_context = load_loss_stats(path)
-    plot_truncated_sampling_loss(varying, out_dir)
+    if varying.size:  # empty when sampled without TrainConfig.analysis_varying_t
+        plot_truncated_sampling_loss(varying, out_dir)
     plot_context_sampling_loss(sampling, no_context, out_dir, zero_context)
     print(f"Wrote figures to {out_dir}/")
 
