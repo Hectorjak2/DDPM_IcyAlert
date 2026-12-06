@@ -218,7 +218,7 @@ def rollout(forecaster: Forecaster, context: torch.Tensor, month: int, member: i
 
 @torch.no_grad()
 def forecast(forecaster: Forecaster, test_ds: CARRA2Forecast, member_seeds: list[int], n_dates: int, sample_seed: int, out_path: Path,
-             mean_only: bool = False):
+             mean_only: bool = False, start: int = 0):
     """
     Roll out test_ds.lead_months months from n_dates test dates, once per seed in member_seeds,
     and pickle the result to out_path after every date (see the module docstring for the layout).
@@ -226,6 +226,10 @@ def forecast(forecaster: Forecaster, test_ds: CARRA2Forecast, member_seeds: list
     mean_only stores only the ensemble mean, as a single member ([1, lead_months, H, W] per date),
     so a long many-member rollout fits in memory (10 members x 6 leads x 100 dates at 896x896 is
     ~19 GB). The pickle then reads like a single forecast: no spread, rank histogram or CRPS.
+
+    start skips the first `start` of the n_dates drawn dates, to continue a run that stopped
+    early: its pickle holds draws [0, start), this one draws [start, n_dates), and the two
+    concatenated equal one n_dates run (the dates and each member's seed do not depend on start).
     """
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -235,7 +239,7 @@ def forecast(forecaster: Forecaster, test_ds: CARRA2Forecast, member_seeds: list
     targets = []
     times = []
     sampling_losses = []
-    for idx in tqdm(draw_dates(test_ds, n_dates, sample_seed)):
+    for idx in tqdm(draw_dates(test_ds, n_dates, sample_seed)[start:]):
         context, target = test_ds.get_rollout(idx)  # (k, k-1), (k+1, ..., k+lead_months)
         context, target = test_ds.to_sic(context), test_ds.to_sic(target)
         month = test_ds.get_month(idx)               # month of k+1 (0-11)

@@ -3,7 +3,7 @@ PlotNeuralNet diagram of SimpleUnet (models/hec_unet.py), with channels and n_re
 UnetConfig (config.py), so the figure follows the network that actually trains.
 
 Layout mirrors SimpleUnet: per level, n_res_blocks ResBlocks then a Downsample (none on the last
-level); bottleneck of 2 ResBlocks; per decoder level, n_res_blocks + 1 ResBlocks then an Upsample
+level); bottleneck of ResBlock, axial AttentionBlock (if UnetConfig.attention), ResBlock; per decoder level, n_res_blocks + 1 ResBlocks then an Upsample
 (none on level 0). Skips are drawn from the same push/pop order as SimpleUnet.forward: in_conv,
 every encoder ResBlock and every Downsample push one; every decoder ResBlock pops one.
 
@@ -37,7 +37,8 @@ from config import UnetConfig  # noqa: E402
 _cfg = UnetConfig()
 channels = list(_cfg.channels)
 N_RES = _cfg.n_res_blocks
-sizes = [1216 // 2 ** i for i in range(len(channels))]  # spatial size at each level (1216x1216 WEST grid)
+ATTN = _cfg.attention
+sizes = [896 // 2 ** i for i in range(len(channels))]  # spatial size at each level (1216x1216 WEST grid)
 heights = [40, 32, 24, 18]      # drawn size, shrinking with spatial size
 assert len(heights) == len(channels), "add a drawn height per level"
 OPACITY = 0.6    # alpha of every block (and legend swatch)
@@ -50,6 +51,9 @@ ZY = 0.385        # vertical rise per cm of depth in PlotNeuralNet's 3D view (Ti
 # Skip arcs of level i run from SKIP_MARGIN to SKIP_MARGIN + SKIP_SPREAD above the highest far corner
 # they start from or pass over; this stays below the arcs of level i-1 for the default heights.
 SKIP_MARGIN, SKIP_SPREAD = 0.3, 0.4
+ATTN_W = 1.5      # drawn width of the AttentionBlock box (thinner than a ResBlock)
+GRID_N = 7        # cells per side of the pixel grid drawn on the AttentionBlock's H x W face
+QUERY = (2, 4)    # (row, column) cell of the highlighted query pixel
 
 
 def far_top(h):
@@ -57,12 +61,14 @@ def far_top(h):
     return h * UNIT / 2 * (1 + ZY)
 
 # House palette from plot_config: conv teal, ResBlock orange, down golden, up slate
-_CONV, _POOL, _RES, _UP = (c.lstrip("#") for c in (COLORS[0], COLORS[1], COLORS[2], COLORS[3]))
+_CONV, _POOL, _RES, _UP, _ATTN = (c.lstrip("#") for c in (COLORS[0], COLORS[1], COLORS[2], COLORS[3], COLORS[6]))
 COLORDEFS = rf"""
 \definecolor{{cConv}}{{HTML}}{{{_CONV}}}
 \definecolor{{cPool}}{{HTML}}{{{_POOL}}}
 \definecolor{{cRes}}{{HTML}}{{{_RES}}}
 \definecolor{{cUp}}{{HTML}}{{{_UP}}}
+\definecolor{{cAttn}}{{HTML}}{{{_ATTN}}}
+\colorlet{{cAttnDark}}{{cAttn!55!black}}
 \def\ConvColor{{cConv}}
 \def\PoolColor{{cPool}}
 \def\UnpoolColor{{cUp}}
@@ -86,7 +92,7 @@ if HAVE_IMAGES:
     for n, img in enumerate(IN_IMAGES):
         arch.append(to_input(os.path.join(ASSETS, f"{img}.png"), to=f"({-IO_GAP - STACK_DX * (len(IN_IMAGES) - 1 - n)},0,0)",
                              width=IMG, height=IMG, name=f"in{n}"))
-    arch.append(rf"\node[anchor=north] at ({-IO_GAP - STACK_DX * (len(IN_IMAGES) - 1) / 2},-5.5) {{{len(IN_IMAGES)}$\times$1216$^2$}};")
+    arch.append(rf"\node[anchor=north] at ({-IO_GAP - STACK_DX * (len(IN_IMAGES) - 1) / 2},-5.5) {{{len(IN_IMAGES)}$\times$896$^2$}};")
 
 def res_block(name, level, offset, to, label):
     """One ResBlock as a single box. Only one box per stage is labelled: labels under adjacent
@@ -98,6 +104,38 @@ def res_block(name, level, offset, to, label):
 \pic[shift={{{offset}}}] at {to}
     {{Box={{name={name}, caption= , {labels} fill=\ResColor, height={h}, width={RES_W}, depth={h}}}}};
 """
+
+
+def attn_block(name, level, offset, to):
+    """AttentionBlock box, same spatial size as the level, no channel label (the ResBlocks carry it)."""
+    h = heights[level]
+    return rf"""
+\pic[shift={{{offset}}}] at {to}
+    {{Box={{name={name}, caption= , fill=cAttn, height={h}, width={ATTN_W}, depth={h}}}}};
+"""
+
+
+def attn_glyph(name, level):
+    """Axial attention on the box's east face, which is its height x depth = H x W face: a pixel grid
+    with one row and one column highlighted, crossing at the query pixel. Mirrors AttentionBlock,
+    where every pixel attends along its own row (qkv_row) and its own column (qkv_col)."""
+    s = heights[level] * UNIT / 2   # half side of the face (cm)
+    c = 2 * s / GRID_N
+    def quad(y0, y1, z0, z1):
+        return (f"(0,{y0:.3f},{z0:.3f}) -- (0,{y0:.3f},{z1:.3f}) -- "
+                f"(0,{y1:.3f},{z1:.3f}) -- (0,{y1:.3f},{z0:.3f}) -- cycle")
+    r, q = QUERY
+    yr = (s - (r + 1) * c, s - r * c)   # rows counted from the top
+    zq = (s - (q + 1) * c, s - q * c)   # columns counted from the near edge
+    lines = [f"\\fill[cAttn, opacity=0.9] {quad(*yr, -s, s)};",
+             f"\\fill[cAttn, opacity=0.9] {quad(-s, s, *zq)};",
+             f"\\fill[cAttnDark] {quad(*yr, *zq)};"]
+    for i in range(1, GRID_N):
+        t = s - i * c
+        lines.append(f"\\draw[white, line width=0.4pt] (0,{t:.3f},{-s:.3f}) -- (0,{t:.3f},{s:.3f});")
+        lines.append(f"\\draw[white, line width=0.4pt] (0,{-s:.3f},{t:.3f}) -- (0,{s:.3f},{t:.3f});")
+    lines.append(f"\\draw[black, line width=0.4pt] {quad(-s, s, -s, s)};")
+    return f"\\begin{{scope}}[shift={{({name}-east)}}]\n" + "\n".join(lines) + "\n\\end{scope}\n"
 
 
 def skip(of, to, y):
@@ -129,12 +167,21 @@ for i in range(len(channels)):
         skip_stack.append((f"p{i}", i + 1))  # its output is already at the next level's resolution
         prev = f"p{i}"
 
-# bottleneck: 2 x ResBlock at the last level's resolution
+# bottleneck: ResBlock, AttentionBlock (if enabled), ResBlock at the last level's resolution
+L = len(channels) - 1
 for k in range(2):
     name = f"bn{k}"
-    arch.append(res_block(name, len(channels) - 1, GAP if k == 0 else STEP, f"({prev}-east)", label=k == 1))
+    # after the AttentionBlock, a full GAP so bn1 does not cover the grid on its face
+    arch.append(res_block(name, L, GAP if k == 0 or ATTN else STEP, f"({prev}-east)", label=k == 1))
     arch.append(to_connection(prev, name))
     prev = name
+    if ATTN and k == 0:
+        arch.append(attn_block("attn", L, GAP, f"({prev}-east)"))  # same offset as after it, so it sits centred
+        arch.append(to_connection(prev, "attn"))
+        prev = "attn"
+if ATTN:
+    # after bn1, so the grid is not washed out by bn1's translucent west face in front of it
+    arch.append(attn_glyph("attn", L))
 
 # up path: (N_RES + 1) x [concat skip, ResBlock], then upsample (not on level 0)
 for i in reversed(range(len(channels))):
@@ -165,7 +212,7 @@ if HAVE_IMAGES:
     # arrow first, so the output image is drawn over its end and the line stays behind it
     arch.append(rf"\draw [connection] (outconv-east) -- ($(outconv-east)+({IO_GAP},0,0)$);")
     arch.append(to_input(os.path.join(ASSETS, f"{OUT_IMAGE}.png"), to=f"($(outconv-east)+({IO_GAP},0,0)$)", width=IMG, height=IMG, name="out"))
-    arch.append(rf"\node[anchor=north] at ($(outconv-east)+({IO_GAP},-5.5,0)$) {{1$\times$1216$^2$}};")
+    arch.append(rf"\node[anchor=north] at ($(outconv-east)+({IO_GAP},-5.5,0)$) {{1$\times$896$^2$}};")
 # Legend: block types by colour (replaces per-block captions). Text size is set globally in main()
 # so that it ends up at FONTSIZE after the figure is scaled to \\textwidth.
 LEGEND = r"""
@@ -183,9 +230,16 @@ LEGEND = r"""
 \draw[copyconnection] ([xshift=1.5cm]t4.east) coordinate (l5s) -- ++(3,0) coordinate (l5);
 \draw[-Stealth, line width=0.8mm, draw={rgb:blue,4;red,1;green,1;black,3}, opacity=0.7] ([xshift=1.2cm]l5s) -- ++(0.3,0);
 \node[anchor=west, right=0.3cm of l5] (t5) {Skip (concat)};
-\end{tikzpicture}};
+ATTNLEGEND\end{tikzpicture}};
 """
-arch.append(LEGEND.replace("OPA", str(OPACITY)))
+# Legend swatch for the AttentionBlock: the same row/column cross as on the box face
+ATTN_LEGEND = r"""\node[fill=cAttn, fill opacity=OPA, minimum size=1.4cm, anchor=west, right=1.5cm of t5] (l6) {};
+\fill[cAttn] ([yshift=0.2cm]l6.west) rectangle ([yshift=0.4cm]l6.east);
+\fill[cAttn] ([xshift=0.2cm]l6.south) rectangle ([xshift=0.4cm]l6.north);
+\fill[cAttnDark] ($(l6.center)+(0.2,0.2)$) rectangle ($(l6.center)+(0.4,0.4)$);
+\node[anchor=west, right=0.3cm of l6] (t6) {Axial attention};
+"""
+arch.append(LEGEND.replace("ATTNLEGEND", ATTN_LEGEND if ATTN else "").replace("OPA", str(OPACITY)))
 arch.append(to_end())
 
 

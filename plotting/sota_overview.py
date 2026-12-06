@@ -19,19 +19,18 @@ from plotting.config import savefig, TEXTWIDTH_IN, COLORS, INK, MUTED, muted
 LANES = [
     dict(title="Deep learning for SIC forecasting", color=COLORS[0], papers=[
         dict(name="IceNet",
-             authors="Andersson, Hosking, P{\'e}rez-Ortiz et al. (2021)",
-             summary="U-Net ensemble forecasting SIC"),
+             authors="Andersson et al. (2021)",
+             summary="U-Net ensemble forecasting SIC - Outperforming SEAS5"),
         dict(name="LSTM vs.\\ CNN vs.\\ U-Net",
              authors="Kim et al. (2025)",
              summary="U-Net consistent performance compared to LSTM and CNN on SIC prediction task"),
         dict(name="IceMamba",
              authors="Wang et al. (2025)",
-             summary="State-space model for SIC forecasting competing with "
-                     "established deep learning baselines."),
+             summary="State-space model for SIC forecasting"),
     ]),
     dict(title="Diffusion models for sea ice", color=COLORS[1], papers=[
         dict(name="ViT forecast + diffusion downscaling",
-             authors="Xu et al. (2024)",
+             authors="Xu et al. (2025)",
              summary="Vision transformer forecasts SIC at 25 km; a guided diffusion model "
                      "downscales the forecast to 2.5 km."),
         dict(name="Diffusion downscaling of SIT",

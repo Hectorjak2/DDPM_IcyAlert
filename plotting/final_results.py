@@ -18,7 +18,7 @@ from the repo root:
 4. Writes ``<OUT_DIR>/calibration_comparison.pdf`` (half page width, same height as 3):
    reliability, the mean target SIC per predicted-SIC bin, one curve per run, with its own
    legend.
-5. For the ensembles in ``SEASON_RUNS`` only, cool vs melt season (by target month):
+5. For the ensembles in ``SEASON_RUNS`` only (in RUNS or not), cool vs melt season (by target month):
    ``<OUT_DIR>/calibration_seasons.pdf``, the reliability of 4 with one curve per ensemble
    and season, and ``<OUT_DIR>/spread_skill_seasons.pdf``, the binned spread-skill diagram
    of ``plotting.ensemble_comparison`` with one line per ensemble and season. Seasons keep
@@ -56,11 +56,17 @@ RUNS = [
     "ddpm-corrected-land-256",
     #"ddpm-corrected-land-linear",
     #"ddpm-corrected-land-cosine",
-    "ddpm-LC-256-DOSE",
-    "ddpm-corrected-land-256-UNFOLD-v2",
+    #"ddpm-LC-256-DOSE",
+    #"ddpm-corrected-land-256-UNFOLD-v2",
     "ddpm-LC-256-ensemble-v3",
-    #"ensembles/member_5",
-    #"deep-ensemble2",
+    "ensembles/member_5",
+    "deep-ensemble2",
+    #"DDPM-NC-32", 
+    #"DDPM-NC-64",
+    #"DDPM-NC-128",
+    #"DDPM-NC-256",
+    #"DDPM-NCv2-cosine",
+    #"DDPM-NCv2-linear",
 
 ]
 # Optional display names; a run not listed here is shown by its folder name.
@@ -76,6 +82,12 @@ LABELS = {
     "ddpm-LC-256-ensemble-v3": "DDPM Ensemble, mean",
     "ddpm-corrected-land-256-UNFOLD-v2": "DDPM, UNFOLD",
     "ddpm-LC-256-DOSE": "DDPM, DOSE",
+    "DDPM-NC-32": "DDPM-NC (32)",
+    "DDPM-NC-64": "DDPM-NC (64)",
+    "DDPM-NC-128": "DDPM-NC (128)",
+    "DDPM-NC-256": "DDPM-NC (256)",
+    "DDPM-NCv2-cosine": "DDPM-NC (cosine)",
+    "DDPM-NCv2-linear": "DDPM-NC (linear)",
 }
 # Legend labels for calibration_comparison only, where a long label would run into the
 # curves in the upper-left legend; runs not listed use LABELS.
@@ -83,16 +95,18 @@ CALIBRATION_LABELS = {
     "deep-ensemble2": "U-Net Ensemble,\nmean",
 }
 # The ensembles whose cool and melt seasons are compared in calibration_seasons and
-# spread_skill_seasons, {run in RUNS: (legend prefix, alpha, linestyle)}, in legend order.
-# Every ensemble uses the same SEASON_COLORS; alpha and line style tell them apart (DDPM solid,
-# U-Net faded and dashed, as the members in calibration_comparison). Empty skips both figures.
+# spread_skill_seasons, {folder under results/: (legend prefix, alpha, linestyle,
+# {season: colour})}, in legend order. A run need not be in RUNS: it is then loaded for these
+# two figures only, on the dates the RUNS share.
+# Each ensemble has its own colour pair (cool season a cool hue, melt a warm one), and its own
+# line style (DDPM solid, U-Net dashed). Empty skips both figures.
 SEASON_RUNS = {
-    "ddpm-LC-256-ensemble-v3": ("DDPM", 1.0, "-"),
-    "deep-ensemble2": ("U-Net", 0.6, "--"),
+    "ddpm-LC-256-ensemble-v3": ("DDPM", 1.0, "-", {"cool": COLORS[6], "melt": COLORS[2]}),
+    "deep-ensemble2": ("U-Net", 1.0, "--", {"cool": COLORS[0], "melt": COLORS[1]}),
 }
-# Curve order (legend order) and colour per season in those two figures.
+# Curve order (legend order) in those two figures.
 SEASON_ORDER = ("cool", "melt")
-SEASON_COLORS = {"cool": COLORS[6], "melt": COLORS[2]}
+SEASON_MARKERSIZE = 3  # marker size on the spread-skill bins
 LEAD = 1             # lead time to score; every run needs at least this many leads
 # Climatological ensemble for the IIEE / SPS table: one member per year, the observed SIC on
 # the target's calendar day in each of the CLIM_ENSEMBLE_YEARS years before the target year
@@ -597,11 +611,11 @@ def plot_calibration_seasons(season_runs, out_dir):
     fig, ax = plt.subplots()
     ax.plot([0, 1], [0, 1], color="black", linewidth=0.8, linestyle="--")
     for run, seasons in season_runs.items():
-        prefix, alpha, linestyle = SEASON_RUNS[run]
+        prefix, alpha, linestyle, colors = SEASON_RUNS[run]
         for season, s in seasons.items():
             centers, filled, (mean, _, _) = s["calibration"]
             ax.plot(centers[filled], mean, label=f"{prefix} {season}", linewidth=1.25,
-                    color=SEASON_COLORS[season], alpha=alpha, linestyle=linestyle)
+                    color=colors[season], alpha=alpha, linestyle=linestyle)
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.set_xlabel("predicted SIC")
@@ -620,13 +634,14 @@ def plot_spread_skill_seasons(season_runs, out_dir):
     fig, ax = plt.subplots()
     top = 0.0
     for run, seasons in season_runs.items():
-        prefix, alpha, linestyle = SEASON_RUNS[run]
+        prefix, alpha, linestyle, colors = SEASON_RUNS[run]
         print(f"Spread-skill bins of {_name(run)} ({SPREAD_SKILL_BINS}, marginal ice zone): "
               f"RMSE / spread per bin")
         for (season, s), marker in zip(seasons.items(), MARKERS):
             rmse, spread = s["curve"]
-            ax.plot(rmse, spread, color=SEASON_COLORS[season], marker=marker, markersize=4,
-                    alpha=alpha, linestyle=linestyle, label=f"{prefix} {season}")
+            ax.plot(rmse, spread, color=colors[season], marker=marker,
+                    markersize=SEASON_MARKERSIZE, alpha=alpha, linestyle=linestyle,
+                    label=f"{prefix} {season}")
             top = max(top, rmse.max(), spread.max())
             print(f"  {season:<5} (n={s['n']:>3}) "
                   + " ".join(f"{r:.2f}" for r in rmse / spread))
@@ -645,14 +660,37 @@ def plot_spread_skill_seasons(season_runs, out_dir):
     plt.close(fig)
 
 
+def load_season_run(run: str, dates):
+    """``season_stats`` of a SEASON_RUNS entry that is not in RUNS, scored on ``dates`` (the
+    target dates the RUNS share), so it covers the same samples as the runs in RUNS. Only the
+    season statistics are kept; the run stays out of every other table and figure."""
+    _, leads = load_leads(run)
+    if len(leads) < LEAD:
+        raise ValueError(f"{run} has {len(leads)} lead time(s), LEAD = {LEAD}.")
+    data = leads[LEAD - 1]
+    del leads
+    data = _subset(data, [i for i, d in enumerate(data["times"])
+                          if pd.Timestamp(d[0]) in dates])
+    n = len(data["times"])
+    if n < len(dates):
+        print(f"{run} has {n} of the {len(dates)} dates shared by RUNS -- its season "
+              f"curves cover only those.")
+    return season_stats(data)
+
+
 def plot_season_figures(results, out_dir):
-    """calibration_seasons and spread_skill_seasons for the SEASON_RUNS that are in RUNS."""
+    """calibration_seasons and spread_skill_seasons for the SEASON_RUNS. Entries not in RUNS
+    are loaded here, on the dates the RUNS share (see load_season_run)."""
     if not SEASON_RUNS:
         return
     by_run = {r["run"]: r["seasons"] for r in results}
+    dates = set(results[0]["dates"])
     for run in SEASON_RUNS:
-        if not by_run.get(run):
-            print(f"SEASON_RUNS entry {run} is not in RUNS (or has no cool/melt samples) -- "
+        if run not in by_run:
+            print(f"Loading {run} for the season figures only ...")
+            by_run[run] = load_season_run(run, dates)
+        if not by_run[run]:
+            print(f"SEASON_RUNS entry {run} has no cool/melt samples -- "
                   f"leaving it out of calibration_seasons and spread_skill_seasons.")
     season_runs = {run: by_run[run] for run in SEASON_RUNS if by_run.get(run)}
     if not season_runs:
